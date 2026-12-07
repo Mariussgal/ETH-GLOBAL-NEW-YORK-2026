@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { FlowStoreError, getFlow, getTrackForFlow, initializePipeline } from "@/lib/flow-store";
+import { handleRouteError } from "@/lib/api-route";
+import { getFlow, getTrackForFlow, initializePipeline } from "@/lib/flow-store";
+import { paymentEnforced } from "@/lib/server-env";
 import {
   buildFlowCommitmentHash,
   buildFlowRegistryRef,
@@ -68,6 +70,13 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json({ error: "trackId does not match this flow" }, { status: 409 });
     }
 
+    // Payment gate: `txHash` is the durable record of a confirmed flow-fee
+    // payment (set at confirm, preserved across track upload). Enforced only
+    // when ECHO_ENFORCE_PAYMENT is on, since payment is mocked in dev.
+    if (paymentEnforced() && !flow.txHash) {
+      return NextResponse.json({ error: "Flow fee has not been paid" }, { status: 402 });
+    }
+
     const pipeline = await initializePipeline({
       flowId: flow.id,
       trackId: track.id,
@@ -102,11 +111,7 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
   } catch (error) {
-    if (error instanceof FlowStoreError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-
-    throw error;
+    return handleRouteError(error);
   }
 }
 
